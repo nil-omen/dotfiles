@@ -1,0 +1,46 @@
+#!/usr/bin/env sh
+set -eu
+unset FZF_DEFAULT_OPTS
+
+file="$1"
+line="${2:-1}"
+
+printf 'Tag type [json]: '
+read -r tag_key
+tag_key="${tag_key:-json}"
+
+# Format: "Display label:gomodifytags transform value"
+cases="camelCase:camelcase
+snake_case:snakecase
+PascalCase:pascalcase
+kebab-case:lispcase
+Title Case:titlecase
+keep (OriginalCase):keep"
+
+if command -v fzf >/dev/null 2>&1; then
+  picked="$(printf '%s\n' "$cases" | fzf --delimiter=':' --with-nth=1 --prompt="Tag case ($tag_key)> " --height=40% --reverse --preview='' --no-preview)"
+  case_choice="${picked#*:}"
+else
+  printf '%s\n' "$cases" | cut -d: -f1
+  printf 'Case [camelCase]: '
+  read -r input_case
+  case "$input_case" in
+    ""|camelCase|camelcase)   case_choice="camelcase" ;;
+    snake_case|snakecase)     case_choice="snakecase" ;;
+    PascalCase|pascalcase)    case_choice="pascalcase" ;;
+    kebab-case|lispcase)      case_choice="lispcase" ;;
+    "Title Case"|titlecase)   case_choice="titlecase" ;;
+    keep)                     case_choice="keep" ;;
+    *)                        case_choice="$input_case" ;;
+  esac
+fi
+
+[ -z "$case_choice" ] && exit 0
+
+struct_name="$(awk -v r="$line" 'NR<=r && /^type [A-Za-z0-9_]+ struct[[:space:]]*\{/ {name=$2} END {print name}' "$file")"
+
+if [ -n "$struct_name" ]; then
+  gomodifytags -file "$file" -struct "$struct_name" -add-tags "$tag_key" -transform "$case_choice" -w --quiet
+else
+  gomodifytags -file "$file" -line "$line" -add-tags "$tag_key" -transform "$case_choice" -w --quiet
+fi

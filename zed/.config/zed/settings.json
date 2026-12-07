@@ -7,20 +7,96 @@
 // custom settings, run `zed: open default settings` from the
 // command palette (cmd-shift-p / ctrl-shift-p)
 {
-  "edit_predictions": {
-    "mode": "subtle"
+  "cli_default_open_behavior": "existing_window",
+  "window_title_format": "${projectName}${separator}${fileName}",
+  "diff_view_style": "split",
+  "colorize_brackets": true,
+  "project_panel": {
+    "hide_root": false,
+    "git_status_indicator": false,
+    "bold_folder_labels": true,
+    "dock": "left"
   },
-  "ui_font_family": "Rubik",
+  "outline_panel": {
+    "dock": "left"
+  },
+  "collaboration_panel": {
+    "dock": "left"
+  },
+  "git_panel": {
+    "dock": "left"
+  },
+  "show_edit_predictions": false,
+  "lsp": {
+    "live-server": {
+      "initialization_options": {
+        "public": true,
+        "start_port": 5001, // Optional: locks the port so you don't have to guess it
+      },
+    },
+  },
+  "ui_font_family": "Inter",
+  "edit_predictions": {
+    "provider": "copilot",
+  },
+  "ssh_connections": [
+    {
+      "host": "mafia",
+      "username": "king",
+      "args": [],
+      "projects": [
+        {
+          "paths": [
+            "/home/king/projects/compose-collection/./"
+          ]
+        },
+        {
+          "paths": [
+            "/home/king/projects/fnkoosh/./"
+          ]
+        },
+        {
+          "paths": [
+            "/home/king/projects/little-go/./"
+          ]
+        },
+        {
+          "paths": [
+            "/home/king/projects/rust-2nd-try"
+          ]
+        },
+        {
+          "paths": [
+            "/home/king/projects/ziglings"
+          ]
+        }
+      ]
+    },
+    {
+      "host": "ubuntu-gl",
+      "username": "king",
+      "args": [],
+      "projects": [
+        {
+          "paths": [
+            "/home/king/projects/learning-web"
+          ]
+        }
+      ]
+    }
+  ],
   "title_bar": {
-    "show_branch_icon": true,
+    "show_branch_status_icon": true
   },
   "tabs": {
     "file_icons": true,
   },
   "agent": {
+    "dock": "right",
     "default_model": {
-      "provider": "google",
-      "model": "gemini-2.5-pro",
+      "enable_thinking": true,
+      "provider": "copilot_chat",
+      "model": "claude-haiku-4.5",
     },
     "model_parameters": [],
   },
@@ -31,7 +107,7 @@
   "indent_guides": {
     "background_coloring": "indent_aware",
   },
-  "buffer_font_family": "FiraMono Nerd Font Mono",
+  "buffer_font_family": "TX02 Nerd Font",
   "telemetry": {
     "diagnostics": false,
     "metrics": false,
@@ -58,13 +134,5 @@
   //   "title_bar.background": "#000000bf",
   //   "panel.background": "#000000bf"
   // },
-  "features": {
-    "edit_prediction_provider": "zed",
-    // "edit_prediction_provider": "zed"
-  },
-  "languages": {
-    "Nix": {
-      "language_servers": ["nixd", "!nil"],
-    },
-  },
 }
+

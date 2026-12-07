@@ -1,0 +1,232 @@
+#!/usr/bin/env sh
+set -eu
+unset FZF_DEFAULT_OPTS
+
+file="${1:-}"
+line="${2:-1}"
+
+[ -z "$file" ] && exit 1
+
+pkg_dir="$(dirname "$file")"
+pkg_name="$(awk '/^package [A-Za-z0-9_]+/ {print $2; exit}' "$file")"
+
+type_info="$(awk -v r="$line" '
+  NR == r {
+    line_str = $0
+  }
+  /^type [A-Za-z0-9_]+[[:space:]]+(struct|interface|([*]?[A-Za-z0-9_.]+))/ {
+    decl_line = NR
+    decl_name = $2
+    if (NR <= r) {
+      t = decl_name
+      last_decl = decl_line
+    }
+  }
+  /^type [A-Za-z0-9_]+ struct[[:space:]]*\{/ {
+    in_struct = 1
+    brace_depth = 1
+    start_line = NR
+    struct_name = $2
+    next
+  }
+  in_struct {
+    for (i = 1; i <= length($0); i++) {
+      c = substr($0, i, 1)
+      if (c == "{") brace_depth++
+      else if (c == "}") brace_depth--
+    }
+    if (brace_depth <= 0) {
+      if (r >= start_line && r <= NR) {
+        matched_end = NR
+        matched_type = struct_name
+      }
+      in_struct = 0
+    }
+  }
+  END {
+    if (matched_end > 0) {
+      print matched_type "|" matched_end
+      exit
+    }
+    if (t != "") {
+      print t "|" last_decl
+      exit
+    }
+    if (match(line_str, /[A-Z][A-Za-z0-9_]*/)) {
+      print substr(line_str, RSTART, RLENGTH) "|" r
+      exit
+    }
+    print "Target|" r
+  }
+' "$file")"
+
+type_name="${type_info%|*}"
+insert_after_line="${type_info#*|}"
+
+first_char="$(printf '%s' "$type_name" | cut -c1 | tr '[:upper:]' '[:lower:]')"
+[ -z "$first_char" ] && first_char="x"
+
+# Use unqualified type name (e.g. *Lexer) when in the same package;
+# only use package prefix when type_name is already qualified (e.g. pkg.Type)
+# or when no local package is detected.
+case "$type_name" in
+  *.*)
+    receiver_type="$type_name"
+    display_type="$type_name"
+    ;;
+  *)
+    receiver_type="$type_name"
+    display_type="${pkg_name:+$pkg_name.}$type_name"
+    ;;
+esac
+
+default_recv="${first_char} *${receiver_type}"
+
+mod_ifaces="$(go doc -short ./... 2>/dev/null | awk '/^type [A-Za-z0-9_]+ interface/ {print $2}' || true)"
+
+pkg_prefix=""
+if [ -n "$pkg_name" ]; then
+  pkg_prefix="$( (cd "$pkg_dir" && go doc -short . 2>/dev/null) | awk '/^type [A-Za-z0-9_]+ interface/ {print "'"$pkg_name."'" $2}' || true )"
+fi
+
+std_pkgs="io
+fmt
+net/http
+encoding/json
+encoding
+context
+sort
+errors"
+
+std_ifaces=""
+for p in $std_pkgs; do
+  found="$(go doc -short "$p" 2>/dev/null | awk -v pkg="$p" '/^type [A-Za-z0-9_]+ interface/ {print pkg "." $2}' || true)"
+  std_ifaces="${std_ifaces}${found}
+"
+done
+
+all_ifaces="$(printf '%s\n%s\n%s\nerror\n' "$pkg_prefix" "$mod_ifaces" "$std_ifaces" | awk 'NF && !seen[$0]++')"
+
+if command -v fzf >/dev/null 2>&1; then
+  fzf_out="$(printf '%s\n' "$all_ifaces" | fzf --print-query --prompt="Interface (or type custom)> " --height=40% --reverse --preview='' --no-preview || true)"
+  query_text="$(printf '%s\n' "$fzf_out" | sed -n '1p')"
+  selected_item="$(printf '%s\n' "$fzf_out" | sed -n '2p')"
+  picked="${selected_item:-$query_text}"
+else
+  printf '%s\n' "$all_ifaces"
+  printf 'Interface (or custom name): '
+  read -r picked
+fi
+
+[ -z "$picked" ] && exit 0
+
+printf 'Receiver [%s]: ' "$default_recv"
+read -r receiver
+receiver="${receiver:-$default_recv}"
+
+# Extract bare type name from the chosen receiver (e.g. "l *Lexer" -> "Lexer")
+target_bare_type="$(printf '%s' "$receiver" | awk '{print $NF}' | sed 's/^\*//; s/.*\.//')"
+
+# Collect existing method names on $target_bare_type across all .go files in $pkg_dir
+existing_methods="$(
+  awk -v typ="$target_bare_type" '
+    /^[[:space:]]*func[[:space:]]*\([^)]*\)[[:space:]]*[A-Za-z0-9_]+[[:space:]]*\(/ {
+      line = $0
+      sub(/^[[:space:]]*func[[:space:]]*\(/, "", line)
+      idx = index(line, ")")
+      if (idx == 0) next
+      recv = substr(line, 1, idx - 1)
+      rest = substr(line, idx + 1)
+
+      n = split(recv, parts, /[[:space:]]+/)
+      recv_type = parts[n]
+      sub(/^\*+/, "", recv_type)
+      sub(/.*\./, "", recv_type)
+
+      if (recv_type == typ) {
+        sub(/^[[:space:]]*/, "", rest)
+        sub(/\(.*/, "", rest)
+        gsub(/[[:space:]]/, "", rest)
+        if (rest != "") print rest
+      }
+    }
+  ' "$pkg_dir"/*.go 2>/dev/null | awk 'NF && !seen[$0]++'
+)"
+
+raw_stubs="$(impl "$receiver" "$picked")"
+[ -z "$raw_stubs" ] && exit 0
+
+filtered_stubs="$(printf '%s\n' "$raw_stubs" | awk -v existing="$existing_methods" '
+  BEGIN {
+    n = split(existing, arr, "\n")
+    for (i = 1; i <= n; i++) {
+      if (arr[i] != "") existing_set[arr[i]] = 1
+    }
+    in_func = 0
+    skip_func = 0
+    buf = ""
+  }
+  function flush_buf() {
+    if (buf != "" && !skip_func) {
+      printf "%s", buf
+    }
+    buf = ""
+  }
+  /^[[:space:]]*func[[:space:]]*\([^)]*\)[[:space:]]*[A-Za-z0-9_]+[[:space:]]*\(/ {
+    flush_buf()
+    in_func = 1
+    skip_func = 0
+    m = $0
+    sub(/^[[:space:]]*func[[:space:]]*\([^)]*\)[[:space:]]*/, "", m)
+    sub(/\(.*/, "", m)
+    gsub(/[[:space:]]/, "", m)
+    if (m in existing_set) {
+      skip_func = 1
+    }
+    buf = $0 "\n"
+    next
+  }
+  in_func {
+    buf = buf $0 "\n"
+    if ($0 ~ /^[[:space:]]*\}[[:space:]]*$/) {
+      flush_buf()
+      in_func = 0
+      skip_func = 0
+    }
+    next
+  }
+  {
+    if (!skip_func) {
+      print $0
+    }
+  }
+  END {
+    flush_buf()
+  }
+')"
+
+if [ -z "$(printf '%s' "$filtered_stubs" | tr -d '[:space:]')" ]; then
+  echo "All methods of $picked already exist on $display_type; nothing added or modified."
+  exit 0
+fi
+
+tmp_stubs="$(mktemp)"
+tmp_file="$(mktemp)"
+printf '\n%s\n' "$filtered_stubs" > "$tmp_stubs"
+
+awk -v line="$insert_after_line" -v stubfile="$tmp_stubs" '
+  NR == line {
+    print $0
+    while ((getline s < stubfile) > 0) {
+      print s
+    }
+    close(stubfile)
+    next
+  }
+  { print $0 }
+' "$file" > "$tmp_file"
+
+mv "$tmp_file" "$file"
+rm -f "$tmp_stubs"
+gofmt -w "$file"
+echo "Inserted missing $picked stubs for ($receiver) after line $insert_after_line in $file"
