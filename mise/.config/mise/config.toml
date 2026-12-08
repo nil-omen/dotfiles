@@ -1,5 +1,6 @@
 [tools]
 go = "latest"
+neovim = "latest"
 node = "latest"
 uv = "latest"
 zig = "latest"
